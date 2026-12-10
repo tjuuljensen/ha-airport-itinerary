@@ -57,7 +57,7 @@ const loadCard = () => {
     navigator: { language: "en" },
   };
   const source = fs.readFileSync(path.join(__dirname, "custom_components/airport_aware_itinerary/www/airport-itinerary.js"), "utf8");
-  vm.runInNewContext(`${source}\nglobalThis.__testApi = { routeProgress, AirportItinerarySchedule, sortItineraries, waitingForFlightDetails, preferredItinerary, isFreshUpdate, retainedJourneyTiming };`, context);
+  vm.runInNewContext(`${source}\nglobalThis.__testApi = { routeProgress, AirportItinerarySchedule, sortItineraries, waitingForFlightDetails, preferredItinerary, isFreshUpdate, retainedJourneyTiming, presentationTiming };`, context);
   return { ...context, definitions, api: context.__testApi };
 };
 
@@ -123,12 +123,15 @@ test("scheduled FR24 matches show fresh estimated times without live position st
     time_estimated_arrival: "2026-10-24T14:30:00Z",
   }];
 
+  leg.timing = { version: 1, departure_at: tracked[0].time_estimated_departure,
+    departure_source: 'fr24', arrival_at: tracked[0].time_estimated_arrival,
+    arrival_source: 'fr24', valid_until: new Date(now + 240000).toISOString(), reason: 'estimated' };
   const html = card.renderLeg(trip, leg, 0, tracked, now);
 
   assert.match(html, /Estimated departure/);
   assert.match(html, /Estimated arrival/);
   assert.match(html, /FR24 matched this scheduled flight/);
-  assert.match(html, /aria-label="Estimated flight progress"/);
+  assert.match(html, /Awaiting departure/);
   assert.doesNotMatch(html, /Live position/);
 });
 
@@ -422,4 +425,79 @@ test("landing stays coloured and expanded until the final gate arrival timer", (
   assert.doesNotMatch(html, /class="leg-body" hidden/);
   html = card.renderLeg(trip, leg, 0, [], now + 360000);
   assert.match(html, /class="leg-body" hidden/);
+});
+
+
+test("shared calculated ETA replaces schedule, expires locally and never auto-finishes delayed flights", () => {
+  const { api } = loadCard();
+  const now = Date.parse('2026-12-10T12:21:00Z');
+  const card = Object.create(api.AirportItinerarySchedule.prototype);
+  card._config = {auto_collapse_after_minutes: 1};
+  card._legCollapseOverrides = new Map();
+  card._hass = {locale: {language: 'en-GB'}};
+  const leg = {id: 'leg', flight_number: 'LH826',
+    departure: {utc_timestamp: '2026-12-10T11:00:00Z', timezone: 'Europe/Berlin'},
+    arrival: {utc_timestamp: '2026-12-10T12:30:00Z', timezone: 'Europe/Copenhagen'},
+    timing: {version: 1, departure_at: '2026-12-10T12:23:00Z', departure_source: 'fr24',
+      arrival_at: '2026-12-10T13:48:00Z', arrival_source: 'calculated', known_delay: true,
+      valid_until: '2026-12-10T12:23:00Z', reason: 'calculated', delay_seconds: 4680,
+      details_updated_at: '2026-12-10T12:21:00Z'}};
+  const trip = {id: 'trip', legs: [leg]};
+  let html = card.renderLeg(trip, leg, 0, [], now);
+  assert.match(html, /Estimated arrival - calculated/);
+  assert.match(html, /14:48/);
+  assert.match(html, /1h 18m later/);
+  assert.doesNotMatch(html, /7m remaining|100% complete/);
+  html = card.renderLeg(trip, leg, 0, [], now + 121000);
+  assert.match(html, /Still awaiting departure/);
+  assert.match(html, /Last estimate:/);
+  assert.doesNotMatch(html, /Estimated arrival - calculated|Finished \(scheduled\)/);
+  assert.equal(card.getFinishedAt(trip, [], now + 3600000), null);
+});
+
+test("stale arrival model cannot fall back to raw provider or saved schedule", () => {
+  const { api } = loadCard();
+  const now = Date.parse('2026-12-10T12:21:00Z');
+  const leg = {arrival: {utc_timestamp: '2026-12-10T12:30:00Z'}, timing: {
+    arrival_at: '2026-12-10T13:48:00Z', arrival_source: 'fr24',
+    valid_until: '2026-12-10T12:20:00Z', known_delay: true}};
+  const t = api.presentationTiming(leg, {time_estimated_arrival: now + 100000}, now);
+  assert.equal(t.arrival_at, null);
+  assert.equal(t.reason, 'stale');
+  assert.equal(t.last_estimate.arrival_at, '2026-12-10T13:48:00Z');
+});
+
+test("confirmed arrival survives an expired prediction deadline", () => {
+  const { api } = loadCard();
+  const t = {arrival_source: 'actual_gate', arrival_at: '2026-12-10T12:00:00Z', valid_until: '2026-12-10T12:00:00Z'};
+  assert.equal(api.presentationTiming({timing: t}, null, Date.parse('2026-12-11T00:00:00Z')).arrival_source, 'actual_gate');
+});
+
+
+const badgeTemplate = (key) => {
+  const yaml = fs.readFileSync(path.join(__dirname, 'examples/flight_itinerary_display_badge.yaml'), 'utf8');
+  const script = yaml.slice(yaml.indexOf(`${key}: |`)).match(/\[\[\[([\s\S]*?)\]\]\]/)[1];
+  return new Function('entity', 'variables', 'states', 'Date', script);
+};
+
+test("badge counts shared ETA, labels its source, and expires without a new HA update", () => {
+  const now = Date.parse('2026-12-10T12:21:00Z');
+  class Clock extends Date { static now() { return now; } }
+  const timing = {version: 1, arrival_source: 'calculated', arrival_at: new Date(now + 5220000).toISOString(),
+    valid_until: new Date(now + 120000).toISOString(), known_delay: true};
+  const entity = {state: 'delayed', attributes: {data: {badge_active: true, flight: {timing,
+    arrival: (now + 540000) / 1000, data: {time_estimated_arrival: (now + 600000) / 1000}}}}};
+  const variables = {timing_phase: 'arrival'};
+  assert.equal(badgeTemplate('timing_phase')(entity, {}, {}, Clock), 'arrival');
+  assert.equal(badgeTemplate('label')(entity, variables, {}, Clock), 'Calculated arrival in');
+  assert.equal(badgeTemplate('state_display')(entity, variables, {}, Clock), '1h 27m');
+  timing.valid_until = new Date(now - 1000).toISOString();
+  assert.equal(badgeTemplate('label')(entity, variables, {}, Clock), 'Delayed - awaiting ETA');
+  assert.equal(badgeTemplate('state_display')(entity, variables, {}, Clock), 'ETA unavailable');
+  timing.reason = 'waiting_departure'; timing.arrival_source = 'unavailable'; timing.arrival_at = null;
+  assert.equal(badgeTemplate('state_display')(entity, variables, {}, Clock), 'Awaiting departure');
+  timing.reason = 'cancelled';
+  assert.equal(badgeTemplate('state_display')(entity, variables, {}, Clock), 'Cancelled');
+  entity.attributes.data.flight.timing = {};
+  assert.equal(badgeTemplate('state_display')(entity, variables, {}, Clock), '9m');
 });

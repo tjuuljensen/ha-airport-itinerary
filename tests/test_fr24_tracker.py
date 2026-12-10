@@ -551,3 +551,32 @@ async def test_schedule_to_live_id_change_preserves_owned_occurrence(hass, setup
     await tracker.async_sync(NOW)
     assert calls[-1]["entity_id"] == REMOVE
     assert not tracker.view["journeys"][0]["airborne"]
+
+
+async def test_delay_history_persists_across_restart_and_source_loss(hass, setup_tracker):
+    from custom_components.airport_aware_itinerary.timing import effective_timing
+    row = leg(offset=-3600, arrival={"utc_timestamp": iso(NOW + 1800)})
+    live = flight(row, time_scheduled_arrival=NOW + 1800, time_estimated_departure=NOW + 600,
+                  details_updated_at=NOW)
+    tracker, manager, calls = setup_tracker(rows=[row], flights=[live])
+    await tracker.async_sync(NOW)
+    history = manager.lifecycle_snapshot()["records"][occurrence(row)]["timing_history"]
+    assert history["known_delay"]
+    assert history["last_estimate"]["arrival_source"] == "calculated"
+    saved = deepcopy(manager._data)
+    restarted, restored, _ = setup_tracker(saved=saved, flights=[])
+    await restarted.async_sync(NOW + 60)
+    history = restored.lifecycle_snapshot()["records"][occurrence(row)]["timing_history"]
+    result = effective_timing(row, {}, NOW + 60, history)
+    assert result["known_delay"] and result["arrival_at"] is None
+    assert result["last_estimate"]["arrival_at"] == iso(NOW + 600 + 5400)
+
+
+async def test_source_change_does_not_inherit_delay_history(setup_tracker):
+    row = leg(offset=-3600, arrival={"utc_timestamp": iso(NOW + 1800)})
+    tracker, manager, _ = setup_tracker(rows=[row], flights=[flight(row, time_estimated_departure=NOW + 600,
+                                                                  details_updated_at=NOW)])
+    await tracker.async_sync(NOW)
+    tracker.options["tracked_flights_entity"] = "sensor.other_fr24"
+    await tracker.async_sync(NOW + 1)
+    assert not manager.lifecycle_snapshot()["records"][occurrence(row)]["timing_history"].get("known_delay")

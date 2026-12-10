@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.17 - Unreleased
+
+Includes dashboard card version 1.6.16.
+
+- Share arrival selection between the integration, card and badge: prefer fresh
+  FR24 estimates, calculate a labelled departure-delay fallback, and withdraw
+  unavailable or stale predictions instead of reverting to the booked arrival.
+- Separate timing-detail freshness from position updates; retain bounded timing
+  history and known delays across restart and source loss.
+- Keep delayed flights visible, guard countdowns and progress, and preserve
+  actual landing/gate evidence and manual controls.
+- Add backend, card, badge and narrow-layout browser regression coverage.
+
 ## 0.3.16 - 2026-11-01
 
 Includes dashboard card version 1.6.15.

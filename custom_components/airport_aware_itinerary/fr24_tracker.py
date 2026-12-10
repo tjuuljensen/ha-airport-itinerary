@@ -16,6 +16,7 @@ from .const import (
     CONF_FR24_DISABLE, CONF_FR24_ENABLE, CONF_FR24_REMOVE_ENTITY, CONF_FR24_SWITCH,
     CONF_TRACKED_FLIGHTS_ENTITY, CONF_FR24_CONNECTION, EVENT_LIFECYCLE, EVENT_UPDATED,
 )
+from .timing import remember_timing
 from .lifecycle import expires_at, flight_numbers, identity, iso, journeys, match_flight, number, occurrence, terminal, timestamp
 
 _LOGGER = logging.getLogger(__name__)
@@ -236,6 +237,9 @@ class FR24ItineraryTracker:
                         evidence.setdefault("inferred_completion", iso(now))
                         if record.get("owned") and previous.get("id") and continuation[0].get("id") == previous["id"]:
                             record["identity"] = identity(continuation[0])
+            record["timing_history"] = remember_timing(
+                {**leg, "evidence": evidence}, match or {}, now, record.get("timing_history"),
+                source_updated=source.last_updated.timestamp() if source else None, fetching=fetching and healthy)
             observed[key] = evidence
             for sibling in legs:
                 sibling["evidence"] = evidence

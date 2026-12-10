@@ -149,12 +149,61 @@ Use `mark_flight_completed` for manual repair. It takes `itinerary_id` and
 `leg_id`, returns the updated itinerary, and queues cleanup without claiming an
 actual arrival. There is no automatic trip-history deletion.
 
+## Arrival estimates and delays
+
+Each published leg includes a `timing` object. The integration resolves arrival
+once for the bundled card and badge adapters, without changing booked times.
+Arrival priority is confirmed gate arrival, confirmed landing, a fresh FR24 ETA,
+a calculated estimate, then the schedule only when no delay or prior estimate
+is known. A known delay with no usable estimate displays arrival unavailable.
+
+A calculated estimate adds the scheduled duration to actual departure, or to a
+fresh future estimated departure. The duration uses a complete FR24 scheduled
+pair, falling back to the complete saved pair; endpoints are never mixed.
+It is labelled calculated because flight duration can change and provider
+actual departure may describe takeoff rather than leaving the gate. It is not
+a prediction of confirmed gate arrival. No distance/speed ETA is invented.
+
+Provider estimates require both a responsive source and `details_updated_at`
+within five minutes, allowing at most one minute of server clock skew. New
+positions do not refresh old timing details. Missing timing timestamps are
+unverified. A calculated estimate based on confirmed departure and a known
+schedule needs a responsive source, but does not depend on a provider ETA.
+An expired estimated departure without departure evidence withdraws the
+calculation; the clock does not continuously move the prediction forward.
+
+`timing` includes `arrival_at`, `arrival_source`, `departure_at`,
+`departure_source`, `scheduled_departure_at`, `scheduled_arrival_at`,
+`duration_seconds`, `duration_source`, `delay_seconds`, `known_delay`, `reason`,
+`details_updated_at`, `details_fresh`, `evaluated_at`, `valid_until` and
+`last_estimate`. Sources are `actual_gate`, `actual_landing`, `fr24`,
+`calculated`, `scheduled` or `unavailable`. Departure sources are `actual`,
+`fr24` or `scheduled`. Timestamps use UTC ISO strings; unavailable values are
+null. `last_estimate` is secondary historical information with its observation
+time, never an active countdown.
+
+The sensor re-evaluates every 30 seconds without polling FR24. The card and
+badge also enforce `valid_until` while rendering. A passed ETA remains
+unconfirmed, does not complete a flight, and does not start arrival cleanup.
+Known delayed flights remain visible through their bounded journey expiry;
+fresh airborne evidence keeps them active. Existing confirmed-arrival retention
+and manual completion controls still apply. Multi-leg itineraries retain their
+booked connection structure; one leg's delay does not invent a delay for a
+later flight.
+
+The lifecycle ledger retains one timing snapshot, a known-delay flag and the
+last estimate per occurrence and configured source. Restart, source loss or a
+manual fetching pause cannot turn an old schedule into a current expectation.
+Changing the selected FR24 source does not inherit the previous source's cache.
+Cancelled or diverted status, when supplied for the matched occurrence, blocks
+calculated arrivals. A mismatched or vanished record alone proves neither.
+
 ## Storage compatibility
 
 The existing HA store remains at storage version 1. Its payload migrates
 additively to `schema_version: 2`, retaining itinerary/leg IDs and schedules and
 adding the lifecycle ledger. Position updates are not written into the ledger;
-only bounded matching identity and transition evidence are retained. Airport
+only bounded matching identity, transition evidence and timing history are retained. Airport
 refresh uses a separate `airport_aware_itinerary.airports` store.
 
 Back up the itinerary store before rolling back to a pre-lifecycle version:

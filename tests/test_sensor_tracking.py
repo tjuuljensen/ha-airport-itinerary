@@ -96,7 +96,7 @@ def test_arrival_phase_only_reports_taxiing_with_current_movement(hass, freezer,
     freezer.tick(age)
     leg = {**_leg(), "arrival_phase": "landed", "evidence": {"touchdown": "2026-10-23T11:55:00+00:00"}}
     entry = SimpleNamespace(entry_id="test", options={"tracked_flights_entity": "sensor.fr24"}, data={})
-    manager = Mock(snapshot=lambda: [{"id": "trip", "legs": [leg]}])
+    manager = Mock(lifecycle_snapshot=lambda: {}, snapshot=lambda: [{"id": "trip", "legs": [leg]}])
     hass.data["airport_aware_itinerary"] = {"test": {"tracker": SimpleNamespace(view={"fetching": fetching})}}
     sensor = FlightItinerariesSensor(entry, manager)
     sensor.hass = hass
@@ -126,3 +126,27 @@ def test_tracking_source_health_explains_connection_state():
     assert _tracking_source_health("sensor.fr24", _source([], "unavailable"), []) == "unavailable"
     assert _tracking_source_health("sensor.fr24", _source([]), []) == "no_flights"
     assert _tracking_source_health("sensor.fr24", _source([{}]), []) == "no_matching_flight"
+
+
+def test_sensor_exposes_shared_arrival_and_detail_freshness(hass, freezer):
+    freezer.move_to("2026-10-23T12:00:00+00:00")
+    now = datetime.now(timezone.utc).timestamp()
+    row = {**_leg(), "arrival": {"utc_timestamp": "2026-10-23T13:00:00+00:00"}}
+    flight = {"flight_number": "SK935", "time_scheduled_departure": "2026-10-23T10:00:00+00:00",
+              "time_scheduled_arrival": "2026-10-23T13:00:00+00:00",
+              "time_estimated_departure": now + 600, "details_updated_at": now - 301}
+    hass.states.async_set("sensor.fr24", "1", {"flights": [flight]})
+    entry = SimpleNamespace(entry_id="test", options={"tracked_flights_entity": "sensor.fr24"}, data={})
+    manager = Mock(snapshot=lambda: [{"id": "trip", "legs": [dict(row)]}], lifecycle_snapshot=lambda: {})
+    hass.data["airport_aware_itinerary"] = {"test": {"tracker": SimpleNamespace(view={"fetching": True})}}
+    sensor = FlightItinerariesSensor(entry, manager)
+    sensor.hass = hass
+    sensor._refresh_attributes()
+    assert sensor.extra_state_attributes["itineraries"][0]["legs"][0]["timing"]["arrival_at"] is None
+    assert sensor.extra_state_attributes["tracked_legs"][0]["details_updated_at"] == now - 301
+    flight["details_updated_at"] = now
+    hass.states.async_set("sensor.fr24", "1", {"flights": [flight]})
+    sensor._refresh_attributes()
+    timing = sensor.extra_state_attributes["itineraries"][0]["legs"][0]["timing"]
+    assert timing["arrival_source"] == "calculated"
+    assert timing["duration_seconds"] == 10800

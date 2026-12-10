@@ -27,16 +27,17 @@ card:
     bottom_padding: 12%
     timing_phase: |
       [[[
+        if (['cancelled', 'diverted'].includes(entity?.state)) return 'arrival';
         if (entity?.state === 'arrived') return 'arrived';
         if (['landed', 'taxiing'].includes(entity?.state)) return 'landed';
         if (entity?.state === 'connection') return 'connection';
-        if (['airborne', 'in_transit'].includes(entity?.state)) return 'arrival';
+        if (['airborne', 'in_transit', 'delayed'].includes(entity?.state)) return 'arrival';
         return 'departure';
       ]]]
     status_color: |
       [[[
         const state = entity?.state;
-        if (state === 'preflight' || state === 'in_transit') return 'var(--state-active-color)';
+        if (state === 'preflight' || state === 'in_transit' || state === 'delayed') return 'var(--state-active-color)';
         if (state === 'airborne') return 'var(--info-color)';
         if (['connection', 'landed', 'taxiing', 'arrived'].includes(state)) return 'var(--success-color)';
         if (state === 'invalid' || state === 'error') return 'var(--error-color)';
@@ -52,7 +53,7 @@ card:
     [[[
       const d = entity?.attributes?.data;
       if (!d?.badge_active) return 'mdi:blank';
-      if (['airborne', 'in_transit'].includes(entity.state)) return 'mdi:airplane';
+      if (['airborne', 'in_transit', 'delayed'].includes(entity.state)) return 'mdi:airplane';
       if (['landed', 'taxiing', 'arrived'].includes(entity.state)) return 'mdi:airplane-landing';
       if (entity.state === 'connection') return 'mdi:airport';
       return 'mdi:airplane-takeoff';
@@ -60,8 +61,15 @@ card:
   label: |
     [[[
       if (!entity?.attributes?.data?.badge_active) return '';
+      const t = entity.attributes.data.flight?.timing;
+      if (t?.version === 1 && variables.timing_phase === 'arrival') {
+        if (['cancelled', 'diverted'].includes(t.reason)) return 'Flight status';
+        const expired = t.valid_until && Date.now() >= Date.parse(t.valid_until);
+        if (expired || t.arrival_source === 'unavailable') return t.known_delay ? 'Delayed - awaiting ETA' : 'Awaiting arrival update';
+        return {calculated: 'Calculated arrival in', fr24: 'Estimated arrival in', scheduled: 'Scheduled arrival in'}[t.arrival_source] || 'Arrival';
+      }
       return {
-        departure: 'Scheduled departure in',
+        departure: entity.attributes.data.flight?.timing?.departure_source === 'fr24' ? 'Estimated departure in' : 'Scheduled departure in',
         arrival: entity.attributes.data.schedule_only ? 'Scheduled arrival in' : 'Arrival in',
         connection: 'Next flight in',
         landed: entity.state === 'taxiing' ? 'Taxiing to gate' : 'Landed · awaiting gate',
@@ -89,7 +97,19 @@ card:
       }
       let target;
       if (variables.timing_phase === 'arrival') {
-        target = Number(a.time_estimated_arrival) || Number(a.time_scheduled_arrival) || Number(f.arrival);
+        const t = f.timing;
+        if (t?.version === 1) {
+          if (t.reason === 'cancelled') return 'Cancelled';
+          if (t.reason === 'diverted') return 'Diverted';
+          const expired = t.valid_until && now >= Date.parse(t.valid_until) / 1000;
+          if (expired || t.arrival_source === 'unavailable') {
+            return t.reason === 'waiting_departure' ? 'Awaiting departure' : 'ETA unavailable';
+          }
+          target = Date.parse(t.arrival_at) / 1000;
+        } else {
+          // Older adapters provide only a schedule, never a trusted live ETA.
+          target = Number(f.arrival);
+        }
       } else if (variables.timing_phase === 'connection') {
         target = Number(d.next_flight?.departure);
       } else {
@@ -97,7 +117,7 @@ card:
       }
       if (!(target > 0)) return '--';
       const minutes = Math.ceil((target - now) / 60);
-      return minutes < 0 ? 'Due' : duration(minutes);
+      return minutes < 0 ? 'Awaiting update' : duration(minutes);
     ]]]
   custom_fields:
     title: |

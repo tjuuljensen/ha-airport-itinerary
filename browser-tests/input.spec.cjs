@@ -436,6 +436,8 @@ test('airborne status survives clock skew and default progress colours follow st
     const now=Date.now(),attrs=hass.states['sensor.flight_itineraries'].attributes;
     attrs.itineraries[0].legs=[{id:'leg',flight_number:'MS760',departure:{utc_timestamp:new Date(now-3600000).toISOString(),timezone:'UTC'},arrival:{utc_timestamp:new Date(now+3600000).toISOString(),timezone:'UTC'}}];
     attrs.tracked_legs=[{itinerary_id:'trip',leg_id:'leg',is_live:true,on_ground:false,time_real_departure:(now-1800000)/1000,position_updated_at:new Date(now+15000).toISOString()}];
+    Object.assign(attrs.itineraries[0].legs[0], {origin_coordinates: {latitude: 0, longitude: 0}, destination_coordinates: {latitude: 0, longitude: 10}});
+    Object.assign(attrs.tracked_legs[0], {latitude: 0, longitude: 5});
     window.schedule=document.createElement('airport-itinerary-schedule');
     schedule.style.setProperty('--info-color','#00bcd4');
     schedule.setConfig({});document.body.append(schedule);schedule.hass=hass;
@@ -469,6 +471,8 @@ test('only four flight elements are coloured and explicit colours work without F
     card.remove();const now=Date.now(),attrs=hass.states['sensor.flight_itineraries'].attributes;
     attrs.itineraries[0].legs=[{id:'leg',flight_number:'MS760',origin_airport:'CPH',destination_airport:'CAI',departure:{utc_timestamp:new Date(now-3600000).toISOString(),timezone:'UTC'},arrival:{utc_timestamp:new Date(now+3600000).toISOString(),timezone:'UTC'}}];
     window.liveRow={itinerary_id:'trip',leg_id:'leg',is_live:true,on_ground:false,position_updated_at:new Date(now).toISOString(),time_real_departure:(now-1800000)/1000};attrs.tracked_legs=[liveRow];
+    Object.assign(attrs.itineraries[0].legs[0], {origin_coordinates: {latitude: 0, longitude: 0}, destination_coordinates: {latitude: 0, longitude: 10}});
+    Object.assign(attrs.tracked_legs[0], {latitude: 0, longitude: 5});
     window.schedule=document.createElement('airport-itinerary-schedule');schedule.style.setProperty('--info-color','#00bcd4');schedule.style.setProperty('--disabled-text-color','#888888');
     schedule.setConfig({});document.body.append(schedule);schedule.hass=hass;
   });
@@ -517,6 +521,8 @@ test('arrival colour requires landing evidence and survives tracked-record clean
     attrs.tracked_legs = [{ itinerary_id: 'trip', leg_id: 'leg', is_live: true,
       on_ground: true, position_updated_at: new Date(now).toISOString(),
       time_estimated_arrival: (now + 1800000) / 1000 }];
+    attrs.itineraries[0].legs[0].timing = {version: 1, arrival_source: 'fr24',
+      arrival_at: new Date(now + 1800000).toISOString(), valid_until: new Date(now + 300000).toISOString(), reason: 'estimated'};
     window.schedule = document.createElement('airport-itinerary-schedule');
     schedule.style.setProperty('--success-color', '#00ff00');
     schedule.setConfig({ progress_color: '#ff00ff' });
@@ -524,7 +530,7 @@ test('arrival colour requires landing evidence and survives tracked-record clean
   });
   const arrival = page.locator('.endpoint-time').last();
   await expect(page.locator('.badge')).toHaveText('On ground');
-  await expect(page.locator('.endpoint-label').last()).toHaveText('Estimated arrival');
+  await expect(page.locator('.endpoint-label').last()).toHaveText('Estimated arrival - FR24');
   await expect(arrival).toHaveCSS('color', 'rgb(255, 255, 255)');
   await page.evaluate(() => {
     const row = hass.states['sensor.flight_itineraries'].attributes.tracked_legs[0];
@@ -767,3 +773,38 @@ test('reload button loads the deployed module and clears its version notice', as
   await expect(page.locator('.card-update-notice')).toHaveCount(0);
   expect(await page.evaluate(() => CARD_VERSION)).toBe('9.0.0');
 });
+
+
+for (const width of [320, 490]) {
+  test(`delayed arrival projection and unavailable ETA at width ${width}`, async ({ page }, testInfo) => {
+    await mount(page, width);
+    await page.evaluate(() => {
+      card.remove();
+      const now = Date.now(), iso = seconds => new Date(now + seconds * 1000).toISOString();
+      const attrs = hass.states['sensor.flight_itineraries'].attributes;
+      attrs.itineraries[0].legs = [{id: 'leg', flight_number: 'LH826', origin_airport: 'FRA', destination_airport: 'CPH',
+        departure: {utc_timestamp: iso(-4860), timezone: 'Europe/Berlin'},
+        arrival: {utc_timestamp: iso(540), timezone: 'Europe/Copenhagen'},
+        timing: {version: 1, departure_at: iso(120), departure_source: 'fr24',
+          arrival_at: iso(5220), arrival_source: 'calculated', reason: 'calculated',
+          known_delay: true, delay_seconds: 4680, valid_until: iso(120), details_updated_at: iso(0)}}];
+      attrs.tracked_legs = [];
+      window.schedule = document.createElement('airport-itinerary-schedule');
+      schedule.setConfig({}); document.body.append(schedule); schedule.hass = hass;
+    });
+    await expect(page.locator('.endpoint-label').last()).toHaveText('Estimated arrival - calculated');
+    await expect(page.locator('.badge')).toHaveText('Delayed');
+    await expect(page.getByText('Approximately 1h 18m later than scheduled.')).toBeVisible();
+    await page.evaluate(() => {
+      hass.states['sensor.flight_itineraries'].attributes.itineraries[0].legs[0].timing.valid_until = new Date(Date.now() - 1000).toISOString();
+      schedule.hass = {...hass};
+    });
+    await expect(page.locator('.endpoint-time').last()).toHaveText('Unavailable');
+    await expect(page.getByText(/Last estimate:/)).toBeVisible();
+    await expect(page.locator('.leg-body')).toBeVisible();
+    const overflow = await page.locator('.endpoint-time.unavailable, .schedule-progress').evaluateAll(
+      elements => elements.some(element => element.scrollWidth > element.clientWidth + 1));
+    expect(overflow).toBeFalsy();
+    await page.screenshot({path: testInfo.outputPath(`delayed-arrival-${width}.png`)});
+  });
+}

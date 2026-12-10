@@ -95,3 +95,21 @@ async def test_adapter_templates_and_automations_validate_with_ha(hass):
         assert await async_validate_config_section(hass, section)
     for automation in config["automation"]:
         assert await async_validate_config_item(hass, "automation", automation)
+
+
+def test_delay_keeps_badge_visible_past_schedule_and_uses_shared_eta(hass):
+    timing = {"known_delay": True, "arrival_at": iso(NOW + 3600), "arrival_source": "calculated",
+              "departure_at": iso(NOW + 60), "departure_source": "fr24", "valid_until": iso(NOW + 60)}
+    leg = {"id": "leg", "departure": {"utc_timestamp": iso(NOW - 20000)},
+           "arrival": {"utc_timestamp": iso(NOW - 10000)}, "timing": timing}
+    trip = {"id": "one", "legs": [leg]}
+    group = journey(departure_at=iso(NOW - 20000), arrival_at=iso(NOW - 10000), leg_ids=["leg"])
+    result = render(hass, [group], [trip])
+    assert result["badge_active"]
+    assert result["flight"]["arrival"] == NOW + 3600
+    assert result["status"] == "delayed"
+    stale = render(hass, [group], [trip], now=NOW + 61)
+    assert stale["badge_active"]
+    assert stale["flight"]["arrival"] == 0
+    assert stale["flight"]["timing"]["reason"] == "waiting_departure"
+    assert not render(hass, [group], [trip], now=NOW + 86400)["badge_active"]

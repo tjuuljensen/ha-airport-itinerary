@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers import entity_registry as er
 from homeassistant.components.sensor import SensorEntity, SensorEntityDescription
 
 from .airport_data import get_airport_cities, get_airport_coordinates, get_data_metadata
 from .const import CONF_TRACKED_FLIGHTS_ENTITY, CONF_FR24_CONNECTION, DOMAIN, EVENT_UPDATED, EVENT_LIFECYCLE
-from .lifecycle import match_flight
+from .lifecycle import match_flight, occurrence
+from .timing import effective_timing
 from .manager import ItineraryManager
 from .frontend import CARD_VERSION
 from .plane_timezone import timezone_for_coordinates
@@ -112,9 +113,14 @@ class FlightItinerariesSensor(SensorEntity):
         runtime = self.hass.data.get(DOMAIN, {}).get(self._entry.entry_id, {})
         lifecycle = runtime["tracker"].view if runtime.get("tracker") else {}
         now = datetime.now(timezone.utc).timestamp()
+        records = self._manager.lifecycle_snapshot().get("records", {})
         for itinerary in itineraries:
             for leg in itinerary.get("legs", []):
                 live = next((row for row in tracked_legs if row["itinerary_id"] == itinerary["id"] and row["leg_id"] == leg["id"]), {})
+                record = records.get(occurrence(leg), {})
+                history = record.get("timing_history", {}) if record.get("source_entity") == source_entity else {}
+                leg["timing"] = effective_timing(leg, live, now, history,
+                                                fetching=connected and lifecycle.get("fetching", False))
                 speed = live.get("ground_speed")
                 if (leg.get("arrival_phase") == "landed" and live.get("is_live") and live.get("on_ground") is True
                         and isinstance(speed, (int, float)) and not isinstance(speed, bool) and speed > 0
@@ -145,6 +151,7 @@ class FlightItinerariesSensor(SensorEntity):
         """Listen for local itinerary changes and optional FR24 updates."""
         await super().async_added_to_hass()
         await self._async_update()
+        self.async_on_remove(async_track_time_interval(self.hass, self._handle_update, timedelta(seconds=30)))
         self.async_on_remove(self.hass.bus.async_listen(EVENT_UPDATED, self._handle_update))
         self.async_on_remove(self.hass.bus.async_listen(EVENT_LIFECYCLE, self._handle_update))
         source_entity = self._entry.options.get(
@@ -204,6 +211,12 @@ class FlightItinerariesSensor(SensorEntity):
                     "gate_arrived_sent",
                     "time_real_departure",
                     "time_estimated_departure",
+                    "time_scheduled_departure",
+                    "details_updated_at",
+                    "airport_origin_latitude",
+                    "airport_origin_longitude",
+                    "flight_status",
+                    "status",
                     "time_real_arrival",
                     "time_real_landing",
                     "time_gate_arrival",

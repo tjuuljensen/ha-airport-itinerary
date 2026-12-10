@@ -1,6 +1,6 @@
 const DOMAIN = "airport_aware_itinerary";
 const DEFAULT_ENTITY = "sensor.flight_itineraries";
-const CARD_VERSION = "1.6.15";
+const CARD_VERSION = "1.6.16";
 
 const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (char) =>
@@ -37,6 +37,43 @@ const arrivalState = (leg, tracked, now) => {
     taxiing: landed && fresh && tracked?.is_live === true && tracked?.on_ground === true
       && Number.isFinite(tracked?.ground_speed) && tracked.ground_speed > 0 };
 };
+
+// Backend owns ETA selection. Consumers only expire its published deadline.
+const presentationTiming = (leg, tracked, now) => {
+  const timing = leg.timing;
+  if (!timing) {
+    // Older servers have no shared calculation. Never promote raw schedule data
+    // to an expectation when provider timing already shows a departure delay.
+    const departure = stamp(leg.departure?.utc_timestamp);
+    const delayed = stamp(tracked?.time_estimated_departure) > departure
+      || stamp(tracked?.time_real_departure) > departure;
+    return { arrival_at: delayed ? null : leg.arrival?.utc_timestamp,
+      arrival_source: delayed ? "unavailable" : "scheduled", known_delay: delayed,
+      reason: delayed ? "delay_unavailable" : "scheduled" };
+  }
+  const deadline = stamp(timing.valid_until);
+  if (deadline != null && now >= deadline && !timing.arrival_source.startsWith("actual_")) {
+    const arrival = stamp(timing.arrival_at);
+    const waiting = timing.departure_source === "fr24" && stamp(timing.departure_at) <= now;
+    return { ...timing, arrival_at: null, arrival_source: "unavailable",
+      reason: arrival != null && now >= arrival ? "arrival_overdue" : waiting ? "waiting_departure" : "stale",
+      last_estimate: timing.arrival_source === "scheduled" ? timing.last_estimate : {
+        arrival_at: timing.arrival_at, arrival_source: timing.arrival_source,
+        observed_at: timing.details_updated_at || timing.evaluated_at } };
+  }
+  return timing;
+};
+
+const timingMessage = (timing) => ({
+  waiting_departure: "Still awaiting departure - revised arrival estimate unavailable",
+  arrival_overdue: "Arrival estimate passed - awaiting update",
+  stale: "Timing data stale - arrival estimate unavailable",
+  delay_unavailable: "Delayed - arrival estimate unavailable",
+  unavailable: "Arrival estimate unavailable",
+  cancelled: "Flight cancelled",
+  diverted: "Flight diverted - revised arrival unavailable",
+  completed: "Completed without a confirmed arrival time",
+}[timing.reason] || "Arrival estimate unavailable");
 
 const duration = (seconds) => {
   if (!Number.isFinite(seconds) || seconds < 0) return "—";
@@ -489,6 +526,7 @@ class AirportItineraryBase extends HTMLElement {
       .endpoint:last-child { text-align:right; }
       .endpoint-label,.airport-date { color:var(--secondary-text-color); font-size:.84rem; }
       .endpoint-time { margin:2px 0; color:var(--primary-color,#03a9f4); font-size:1.75rem; font-weight:700; line-height:1.2; }
+      .endpoint-time.unavailable { font-size:1rem; overflow-wrap:anywhere; }
       .endpoint:last-child .endpoint-time { color:var(--primary-text-color); }
       .endpoint-code { margin-top:3px; font-size:.92rem; }
 
@@ -500,6 +538,8 @@ class AirportItineraryBase extends HTMLElement {
       .progress-labels { position:relative; height:1.25em; margin-top:8px; font-size:.84rem; }
       .progress-label { position:absolute; top:0; white-space:nowrap; }
       .progress-label.centered { left:50%; transform:translateX(-50%); }
+      .progress-labels.message { height:auto; min-height:1.25em; }
+      .progress-labels.message .progress-label { position:static; display:block; white-space:normal; overflow-wrap:anywhere; transform:none; text-align:center; }
       .schedule-note { margin-top:7px; }
 
       .flight-details { margin-top:12px; border-top:1px solid var(--divider-color,#ddd); padding-top:9px; }
@@ -831,6 +871,8 @@ class AirportItinerarySchedule extends AirportItineraryBase {
       const actualFinishedAt = arrival.finalAt;
       if (actualFinishedAt != null) return actualFinishedAt + delayMs;
       if (arrival.landed || arrival.arrived) return null;
+      const timing = presentationTiming(leg, tracked, now);
+      if (timing.known_delay || leg.timing && timing.arrival_source !== "scheduled") return null;
       const arrivalMs = stamp(leg.arrival?.utc_timestamp);
       if (arrivalMs == null) return null;
       const updatedAt = stamp(tracked?.position_updated_at);
@@ -1121,8 +1163,13 @@ class AirportItinerarySchedule extends AirportItineraryBase {
     const sourceUpdated = stamp(tracked?.position_updated_at);
     const sourceFresh = isFreshUpdate(sourceUpdated, now);
     const positionFresh = Boolean(liveTracked && sourceFresh);
-    const actualDeparture = stamp(tracked?.time_real_departure) || stamp(leg.evidence?.departure);
-    const estimatedDeparture = sourceFresh ? stamp(tracked?.time_estimated_departure) : null;
+    const timing = presentationTiming(leg, tracked, now);
+    const recordedDeparture = stamp(leg.evidence?.departure)
+      || (timing.departure_source === "actual" ? stamp(timing.departure_at) : null)
+      || stamp(tracked?.time_real_departure);
+    const actualDeparture = recordedDeparture != null && recordedDeparture <= now + 60000 ? recordedDeparture : null;
+    const estimatedDeparture = timing.departure_source === "fr24" && timing.arrival_source !== "unavailable"
+      ? stamp(timing.departure_at) : null;
     const arrival = arrivalState(leg, tracked, now);
     const actualArrival = arrival.gateAt || arrival.landedAt;
     const arrivalObserved = arrival.arrived || arrival.landed || arrival.landedAt != null;
@@ -1140,12 +1187,13 @@ class AirportItinerarySchedule extends AirportItineraryBase {
         ? duration((elapsedEnd - actualDeparture) / 1000) : "Unavailable"
       : duration((now - elapsedStart) / 1000);
     const showElapsed = timingFinished || elapsedStart != null && now > elapsedStart;
-    const estimatedArrival = sourceFresh ? stamp(tracked?.time_estimated_arrival) : null;
+    const estimatedArrival = ["fr24", "calculated"].includes(timing.arrival_source) ? stamp(timing.arrival_at) : null;
     const displayDeparture = actualDeparture || estimatedDeparture || depMs;
-    const displayArrival = actualArrival || estimatedArrival || arrMs;
+    const displayArrival = actualArrival || stamp(timing.arrival_at);
     const progressDeparture = displayDeparture || depMs;
-    const progressArrival = displayArrival || arrMs;
-    const timeProgress = progressDeparture && progressArrival && progressArrival > progressDeparture
+    const progressArrival = displayArrival;
+    const timeProgress = (actualDeparture || timing.arrival_source === "scheduled")
+      && progressDeparture && progressArrival && progressArrival > progressDeparture
       ? Math.min(100, Math.max(0, ((now - progressDeparture) / (progressArrival - progressDeparture)) * 100))
       : null;
     const departureLabel = actualDeparture ? "Departed"
@@ -1153,21 +1201,27 @@ class AirportItinerarySchedule extends AirportItineraryBase {
       : "Scheduled departure";
     const arrivalLabel = actualArrival
       ? (arrival.gateAt ? "Final arrival" : "Landed")
-      : estimatedArrival ? "Estimated arrival"
-      : arrMs ? "Scheduled arrival" : "Expected arrival";
+      : estimatedArrival ? `Estimated arrival - ${timing.arrival_source === "calculated" ? "calculated" : "FR24"}`
+      : timing.arrival_source === "scheduled" ? "Scheduled arrival" : "Expected arrival";
     const positionProgress = positionFresh
       ? routeProgress(leg.origin_coordinates, leg.destination_coordinates, liveTracked)
       : null;
-    const liveProgress = liveTracked ? (actualArrival ? 100 : positionProgress) : null;
-    const progress = arrival.arrived || arrival.landed ? 100 : liveProgress ?? timeProgress;
-    const timeBasis = estimatedArrival ? "estimated" : "scheduled";
-    const scheduleStatus = timeProgress == null ? "Add an expected arrival to show schedule progress."
+    const liveProgress = liveTracked && positionFresh ? (actualArrival ? 100
+      : !actualDeparture && liveTracked.on_ground === true ? 0
+        : positionProgress != null ? Math.min(99, positionProgress) : null) : null;
+    const progress = arrival.arrived || arrival.landed ? 100 : liveProgress ?? (timeProgress == null ? null : Math.min(99, timeProgress));
+    const timeBasis = timing.arrival_source === "calculated" ? "calculated" : estimatedArrival ? "estimated" : "scheduled";
+    const scheduleStatus = timing.arrival_source === "unavailable" ? timingMessage(timing)
+      : !actualDeparture && estimatedDeparture ? `Awaiting departure - ${duration((estimatedDeparture - now) / 1000)} (${timeBasis})`
+      : timeProgress == null ? "Arrival estimate unavailable."
       : now < progressDeparture ? `Departs in ${duration((progressDeparture - now) / 1000)} (${estimatedDeparture ? "estimated" : "scheduled"})`
       : now < progressArrival ? `${duration((progressArrival - now) / 1000)} remaining (${timeBasis})`
       : `${estimatedArrival ? "Estimated" : "Scheduled"} arrival was ${duration((now - progressArrival) / 1000)} ago · actual arrival not confirmed`;
     const progressLabel = arrival.arrived ? "Final arrival · at gate"
       : arrival.taxiing ? "Taxiing to gate · awaiting final arrival"
       : arrival.landed ? "Landed · awaiting gate confirmation"
+      : timing.arrival_source === "unavailable" ? timingMessage(timing)
+      : !actualDeparture && liveTracked?.on_ground === true ? "Awaiting departure"
       : liveProgress != null
       ? `Live position · ${Math.round(liveProgress)}% complete`
       : scheduleStatus;
@@ -1185,7 +1239,8 @@ class AirportItinerarySchedule extends AirportItineraryBase {
       && !hasArrived && !isLanded && !isAirborne && !leg.completed;
     const isCompleted = Boolean(leg.completed || hasArrived);
     const actualFinishedAt = arrival.finalAt;
-    const scheduledFinishedAt = actualFinishedAt == null && arrMs != null && !isAirborne && !isOnGround && !isLanded && !hasArrived
+    const scheduledFinishedAt = !timing.known_delay && (!leg.timing || timing.arrival_source === "scheduled")
+      && actualFinishedAt == null && arrMs != null && !isAirborne && !isOnGround && !isLanded && !hasArrived
       ? arrMs
       : null;
     const finishedAt = actualFinishedAt || scheduledFinishedAt;
@@ -1211,6 +1266,9 @@ class AirportItinerarySchedule extends AirportItineraryBase {
         : arrival.taxiing ? "Taxiing to gate"
         : isLanded ? "Landed · awaiting gate"
         : leg.completed ? (leg.evidence?.manual_completion ? "Completed manually" : leg.evidence?.inferred_completion ? "Completed (inferred)" : "Completed")
+        : timing.reason === "cancelled" ? "Cancelled"
+        : timing.reason === "diverted" ? "Diverted"
+        : timing.known_delay && !actualDeparture && !isAirborne ? "Delayed"
         : isOnGround ? "On ground"
         : isInTransit ? "In transit"
         : isConnection ? "Connection"
@@ -1249,13 +1307,16 @@ class AirportItinerarySchedule extends AirportItineraryBase {
         <div class="schedule-route">
           <div class="endpoint"><div class="endpoint-label">${departureLabel}</div><div class="endpoint-time" style="color:${departureTimeColor}">${displayDeparture ? esc(airportTime(new Date(displayDeparture).toISOString(), originZone, this.displayLocale)) : "—"}</div><div class="airport-date">${displayDeparture ? `${esc(airportDate(new Date(displayDeparture).toISOString(), originZone, this.displayLocale))} · ${esc(airportZoneName(new Date(displayDeparture).toISOString(), originZone, this.displayLocale))}` : "Date unavailable"}</div><div class="endpoint-code">${esc(origin)}${originCity ? ` · ${originCity}` : ""}</div></div>
           <div class="route-arrow" aria-hidden="true">✈</div>
-          <div class="endpoint"><div class="endpoint-label">${arrivalLabel}</div><div class="endpoint-time" style="color:${arrivalTimeColor}">${displayArrival ? esc(airportTime(new Date(displayArrival).toISOString(), destinationZone, this.displayLocale)) : "Not entered"}</div><div class="airport-date">${displayArrival ? `${esc(airportDate(new Date(displayArrival).toISOString(), destinationZone, this.displayLocale))} · ${esc(airportZoneName(new Date(displayArrival).toISOString(), destinationZone, this.displayLocale))}` : "Enter an arrival date and time"}</div><div class="endpoint-code">${esc(destination)}${destinationCity ? ` · ${destinationCity}` : ""}</div></div>
+          <div class="endpoint"><div class="endpoint-label">${arrivalLabel}</div><div class="endpoint-time${displayArrival ? "" : " unavailable"}" style="color:${arrivalTimeColor}">${displayArrival ? esc(airportTime(new Date(displayArrival).toISOString(), destinationZone, this.displayLocale)) : "Unavailable"}</div><div class="airport-date">${displayArrival ? `${esc(airportDate(new Date(displayArrival).toISOString(), destinationZone, this.displayLocale))} · ${esc(airportZoneName(new Date(displayArrival).toISOString(), destinationZone, this.displayLocale))}` : ""}</div><div class="endpoint-code">${esc(destination)}${destinationCity ? ` · ${destinationCity}` : ""}</div></div>
         </div>
         <div class="schedule-progress">
           ${progress == null ? "" : `<div class="progress-track" role="progressbar" aria-label="${liveProgress != null ? "Live flight progress" : estimatedDeparture || estimatedArrival ? "Estimated flight progress" : "Scheduled flight progress"}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(progress)}" aria-valuetext="${esc(progressLabel)}"><div class="progress-fill" style="width:${progress}%;background:${progressColor}"></div><span class="progress-marker" style="left:${progress}%;background:${progressColor}"></span></div>`}
-          <div class="progress-labels">${progress == null ? `<span class="progress-label centered">${esc(progressLabel)}</span>` : `<span class="progress-label" style="left:${progress}%;transform:translateX(${progress <= 8 ? "0" : progress >= 92 ? "-100%" : "-50%"})">${esc(progressLabel)}</span>`}</div>
-          <div class="muted schedule-note">${hasArrived ? "Gate arrival confirmed by FR24." : isLanded ? "Landing confirmed; awaiting final gate confirmation." : liveProgress != null ? "Progress uses the recent aircraft position; displayed times use live data when available." : liveTracked ? "FR24 matched a live flight, but its position is unavailable or stale; the bar uses the saved schedule." : tracked ? "FR24 matched this scheduled flight. Updated estimated times are shown when available; aircraft position is not live yet." : "Schedule-based only; no matching FR24 flight record was found."}</div>
+          <div class="progress-labels${progress == null || timing.arrival_source === "unavailable" ? " message" : ""}">${progress == null || timing.arrival_source === "unavailable" ? `<span class="progress-label centered">${esc(progressLabel)}</span>` : `<span class="progress-label" style="left:${progress}%;transform:translateX(${progress <= 8 ? "0" : progress >= 92 ? "-100%" : "-50%"})">${esc(progressLabel)}</span>`}</div>
+          <div class="muted schedule-note">${hasArrived ? "Gate arrival confirmed by FR24." : isLanded ? "Landing confirmed; awaiting final gate confirmation." : timing.arrival_source === "unavailable" ? "No current arrival prediction. The saved schedule remains in Flight details." : timing.arrival_source === "calculated" ? "Arrival is calculated from revised departure and scheduled duration." : liveProgress != null ? "Progress uses the recent aircraft position; displayed times use live data when available." : liveTracked ? "FR24 matched a live flight, but its position is unavailable or stale; progress is shown only when its timing basis remains usable." : tracked ? "FR24 matched this scheduled flight. Updated estimated times are shown when available; aircraft position is not live yet." : "Schedule-based only; no matching FR24 flight record was found."}</div>
         </div>
+        ${timing.arrival_source === "calculated" ? `<div class="muted">Calculated from revised departure plus scheduled duration; actual travel time may differ.</div>` : ""}
+        ${timing.delay_seconds > 0 && displayArrival && !actualArrival ? `<div class="muted">Approximately ${duration(timing.delay_seconds)} later than scheduled.</div>` : ""}
+        ${timing.arrival_source === "unavailable" && timing.last_estimate?.arrival_at ? `<div class="muted">Last estimate: ${esc(airportTime(timing.last_estimate.arrival_at, destinationZone, this.displayLocale))} (${esc(timing.last_estimate.arrival_source)}${stamp(timing.last_estimate.observed_at) ? `, observed ${duration(Math.max(0, now - stamp(timing.last_estimate.observed_at)) / 1000)} ago` : ""}); not a current arrival prediction.</div>` : ""}
         <details class="flight-details"><summary>Flight details</summary><div class="flight-detail-grid"><div><span class="muted">Scheduled departure airport time</span><strong>${esc(formatClock(dep.utc_timestamp, originZone, this.displayLocale))}</strong></div><div><span class="muted">Scheduled arrival airport time</span><strong>${esc(formatClock(arr.utc_timestamp, destinationZone, this.displayLocale))}</strong></div><div><span class="muted">Scheduled flight time</span><strong>${durationSeconds == null ? "Arrival not entered" : duration(durationSeconds)}</strong></div>${showElapsed ? `<div><span class="muted">${elapsedLabel}</span><strong>${elapsedValue}</strong></div>` : ""}<div><span class="muted">Now at ${esc(origin)}</span><strong>${esc(currentAirportTime(originZone, this.displayLocale))}</strong></div><div><span class="muted">Now at ${esc(destination)}</span><strong>${esc(currentAirportTime(destinationZone, this.displayLocale))}</strong></div>${liveTracked ? `<div><span class="muted">Now at aircraft</span><strong>${esc(this.renderPlaneClock(liveTracked, now))}</strong></div><div><span class="muted">Aircraft</span><strong>${esc(liveTracked.aircraft_registration || "FR24")}${liveTracked.altitude != null ? ` · ${esc(Math.round(Number(liveTracked.altitude)))} ft` : ""}${liveTracked.ground_speed != null ? ` · ${esc(Math.round(Number(liveTracked.ground_speed)))} kt` : ""}</strong></div>` : ""}</div></details>
       </div>
     </article>`;

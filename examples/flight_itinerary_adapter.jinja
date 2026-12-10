@@ -13,6 +13,19 @@
     {% set arrival = as_timestamp(journey.arrival_at, 0) %}
     {% set begin = departure - before * 3600 %}
     {% set end = final_arrival + after * 3600 if final_arrival else touchdown + after * 3600 if touchdown else arrival + after * 3600 if arrival else as_timestamp(journey.expires_at, 0) %}
+    {% set active_timing = namespace(keep=false) %}
+    {% for trip_row in itineraries if trip_row.id == journey.get('itinerary_id') %}
+      {% for leg_row in trip_row.get('legs', []) if leg_row.id in journey.get('leg_ids', []) %}
+        {% set timing_row = leg_row.get('timing', {}) %}
+        {% if timing_row.get('known_delay') or timing_row.get('last_estimate') or timing_row.get('arrival_source') in ['fr24', 'calculated'] or timing_row.get('departure_source') == 'actual' %}
+          {% set active_timing.keep = true %}
+        {% endif %}
+      {% endfor %}
+    {% endfor %}
+    {% if not touchdown and not journey.completed and active_timing.keep %}
+      {% set end = as_timestamp(journey.expires_at, end) %}
+    {% endif %}
+    {% if journey.get('airborne', false) %}{% set end = [end, now_ts + 60] | max %}{% endif %}
     {% if enabled and begin <= now_ts < end and (not journey.completed or touchdown) %}
       {% set item = dict(journey, badge_start=begin, badge_end=end) %}
       {% if departure <= now_ts %}
@@ -39,6 +52,16 @@
   {% set live = matches[0] if matches else {} %}
   {% set dep = as_timestamp(leg.get('departure', {}).get('utc_timestamp'), 0) %}
   {% set arr = as_timestamp((leg.get('arrival') or {}).get('utc_timestamp'), 0) %}
+  {% set timing = leg.get('timing', {}) %}
+  {% if timing %}
+    {% set deadline = as_timestamp(timing.get('valid_until'), 0) %}
+    {% if deadline and now_ts >= deadline and timing.get('arrival_source') not in ['actual_gate', 'actual_landing'] %}
+      {% set reason = 'arrival_overdue' if now_ts >= as_timestamp(timing.get('arrival_at'), now_ts + 1) else 'waiting_departure' if timing.get('departure_source') == 'fr24' and now_ts >= as_timestamp(timing.get('departure_at'), now_ts + 1) else 'stale' %}
+      {% set timing = dict(timing, arrival_at=none, arrival_source='unavailable', reason=reason) %}
+    {% endif %}
+    {% set dep = as_timestamp(timing.get('departure_at'), dep) %}
+    {% set arr = as_timestamp(timing.get('arrival_at'), 0) %}
+  {% endif %}
   {% set touchdown = as_timestamp(journey.get('touchdown_at'), 0) %}
   {% set final_arrival = as_timestamp(journey.get('final_arrival_at'), 0) %}
   {% set fresh = fetching and live.get('is_live', false) and 0 <= now_ts - as_timestamp(live.get('position_updated_at'), 0) <= 300 %}
@@ -46,11 +69,11 @@
   {% set evidence = leg.get('evidence', {}) %}
   {% set landed = as_timestamp(evidence.get('touchdown') or evidence.get('actual_arrival') or leg.get('finished_at'), 0) %}
   {% set taxiing = landed and fresh and live.get('on_ground') == true and live.get('ground_speed', 0) | float(0) > 0 %}
-  {% set status = 'disabled' if not enabled else 'idle' if not journey else 'arrived' if final_arrival else 'taxiing' if taxiing else 'landed' if landed or touchdown else 'airborne' if airborne else 'connection' if pick.prior and pick.next else 'preflight' if now_ts < dep else 'in_transit' %}
+  {% set status = 'disabled' if not enabled else 'idle' if not journey else 'arrived' if final_arrival else 'taxiing' if taxiing else 'landed' if landed or touchdown else 'airborne' if airborne else 'connection' if pick.prior and pick.next else timing.get('reason') if timing.get('reason') in ['cancelled', 'diverted'] else 'delayed' if timing.get('known_delay') and timing.get('departure_source') != 'actual' else 'preflight' if now_ts < dep else 'in_transit' %}
   {% set details = dict(live, airport_origin_code_iata=leg.get('origin_airport', ''), airport_destination_code_iata=leg.get('destination_airport', ''), landing=landed, gate_arrival=as_timestamp(evidence.get('gate_arrival'), 0)) %}
   {{ dict(status=status, badge_active=journey | count > 0, badge_start=journey.get('badge_start'), badge_end=journey.get('badge_end'),
       itinerary_name=trip.get('name', ''), journey_id=journey.get('id'), completion_source=journey.get('completion_source', 'schedule'),
-      schedule_only=not fresh, flight=dict(flight_number=leg.get('flight_number', ''), departure=dep, arrival=arr, landed=touchdown, data=details),
+      schedule_only=(timing.get('arrival_source') == 'scheduled' if timing else not fresh), flight=dict(flight_number=leg.get('flight_number', ''), departure=dep, arrival=arr, landed=touchdown, data=details, timing=timing),
       next_flight=dict(departure=as_timestamp(pick.next.get('departure', {}).get('utc_timestamp'), 0)),
       position_fresh=airborne and live.get('latitude') is not none and live.get('longitude') is not none,
       latitude=live.get('latitude') if fresh else none, longitude=live.get('longitude') if fresh else none) | to_json }}

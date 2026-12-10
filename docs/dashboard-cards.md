@@ -26,7 +26,7 @@ or uses the flight number if no destination was entered.
 
 ## Install with AaFI
 
-AaFI 0.3.16 bundles card version 1.6.15. Follow the
+AaFI 0.3.17 bundles card version 1.6.16. Follow the
 [HACS or manual installation steps](../README.md#install-with-hacs), restart HA
 and add the AaFI integration, then reload the browser. Both cards are installed
 and registered automatically with UI-managed Lovelace resources; no separate
@@ -46,7 +46,7 @@ configuration is written in YAML:
 lovelace:
   resource_mode: yaml
   resources:
-    - url: /airport_aware_itinerary/airport-itinerary.js?v=1.6.15
+    - url: /airport_aware_itinerary/airport-itinerary.js?v=1.6.16
       type: module
 ```
 
@@ -333,6 +333,19 @@ The reusable badge adapter separately keeps final arrival visible for its
 configured `after` window from gate confirmation, falling back to touchdown when
 no gate evidence is available. Its reconcile/priority rules can dismiss the badge
 without deleting arrival evidence or stored trips.
+
+### Delayed arrival display
+
+The primary arrival shows FR24's estimate when fresh, or an explicitly labelled
+calculated estimate from revised departure plus scheduled duration. The booked
+schedule remains under Flight details. A known delay never falls back to the
+booked arrival as a current expectation. Missing or stale estimates show
+Unavailable and retain the last estimate as historical information.
+
+Before departure the card shows waiting/delay status. Progress never confirms
+arrival; delayed flights do not finish or automatically collapse at their old
+scheduled arrival. See [arrival timing](tracking.md#arrival-estimates-and-delays)
+for freshness, calculation and restart behavior.
 
 ## Actions
 
