@@ -31,7 +31,7 @@ tracking adds live details as they become available.
 | --- | --- | --- |
 | Enter and retain trips | Yes, stored locally | Yes, the same saved trips |
 | Airport-local times and scheduled duration | From your booking and the offline airport dataset | The same, with available estimated/actual times shown alongside the plan |
-| Progress | Based on entered departure/arrival times when available | Uses a fresh aircraft position when available; otherwise falls back to the schedule |
+| Progress | Based on entered departure/arrival times when available | Uses a fresh aircraft position or valid timing data. A known delay can make time-based progress unavailable. |
 | Departure and arrival evidence | A schedule alone cannot confirm either | Uses matching provider evidence; manual or inferred completion is identified separately |
 | Tracking and fetching automation | No FR24 connection needed | Optional additions, owned-flight cleanup, fetching enablement and guarded shutdown |
 
@@ -198,6 +198,9 @@ Updates**. Refreshing information alone does not install code. Marketplace
 uses published GitHub releases; a newer commit on `main` does not make an
 unreleased version available. See the [published releases](https://github.com/tjuuljensen/ha-airport-itinerary/releases).
 
+If you copied the [badge examples](examples/README.md), check the
+[changelog](CHANGELOG.md) for template and dashboard changes. Integration
+updates leave your local copies unchanged.
 
 If an update fails, disable AaFI's automatic controls, restore the previous
 complete integration and its matching resource URL, and restart. A downgrade to

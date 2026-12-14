@@ -1,8 +1,11 @@
 # Changelog
 
-## 0.3.17 - Unreleased
+## 0.3.17 - 2026-12-10
 
 Includes dashboard card version 1.6.16.
+
+If you use the [badge examples](examples/README.md), update both the adapter
+template and the badge configuration. Installing AaFI leaves local copies unchanged.
 
 - Share arrival selection between the integration, card and badge: prefer fresh
   FR24 estimates, calculate a labelled departure-delay fallback, and withdraw

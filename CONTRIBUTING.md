@@ -166,9 +166,10 @@ Check these independently:
 | Marketplace `installed_version` | Version installed through Marketplace |
 | Deployed manifest and `sensor.itineraries` card version | Files on disk and the loaded integration/card contract |
 
-For example, `main` declaring 0.3.17 while the latest published release is
-v0.3.16 is expected to leave Marketplace offering v0.3.16. Publish v0.3.17
-before refreshing again. After installing, an old loaded card requires a
+Compare the [latest published release](https://github.com/tjuuljensen/ha-airport-itinerary/releases/latest)
+with `main` using `git diff --name-status <release-tag>..origin/main` after
+fetching tags and branches. Later documentation commits alone do not require
+another release. After installing, an old loaded card requires a
 browser reload; an old loaded integration requires a Core restart. Check the
 GitHub connection and update-entity availability if a published release still
 cannot be discovered. Do not edit `.storage` to change displayed versions.

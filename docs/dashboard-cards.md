@@ -14,8 +14,10 @@ departure and arrival times and does not claim that a flight departed or
 arrived on time. A fresh FR24 scheduled match can supply updated estimated
 departure and arrival times before the aircraft is live. Once a live match has
 a recent position, the card uses it to estimate progress along the great-circle
-route. Missing or stale FR24 data falls back to the saved schedule, with a
-message explaining the tracking state. The card accepts HA update timestamps up
+route. Without a fresh position, the card shows time-based progress only
+when the timing data supports it. For a [known delay](#delayed-arrival-display),
+an expired estimate leaves the booked arrival in Flight details.
+The card accepts HA update timestamps up
 to one minute ahead of the browser clock to prevent status flicker from clock
 skew; data older than five minutes remains stale. Journey totals and airport clocks are
 calculated locally from saved airport timezones.
