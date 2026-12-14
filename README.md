@@ -44,28 +44,30 @@ AaFI also does not replace the FR24 integration, create a plane-map entity, or
 send notifications by itself. Your HA automations handle notification delivery;
 existing badge and map setups can use the [adapter examples](examples/README.md).
 
-## Install with HACS
+## Install with Home Assistant Marketplace
 
-Use AaFI as a **custom Integration repository** in an existing
-[HACS installation](https://hacs.dev/docs/use/). This installs the integration
-and both cards together.
+Use **Settings > Marketplace** on Home Assistant 2026.11 or later. AaFI is an
+**Integration** repository; its installation includes both dashboard cards.
 
-1. In HACS, open the top-right menu and choose **Custom repositories**.
-2. Enter `https://github.com/tjuuljensen/ha-airport-itinerary`, select
-   **Integration** as the type, and add it.
-3. Find **Airport-aware Flight Itinerary** in HACS, open it and download it.
-4. Restart Home Assistant.
-5. Open **Settings > Devices & services > Add integration**, search for
-   **Airport-aware Flight Itinerary**, and complete setup. No AaFI account or
-   integration YAML block is required.
-6. Reload your browser, then add the included cards to your dashboard as below.
+1. Select **Add from link** and enter
+   `https://github.com/tjuuljensen/ha-airport-itinerary`.
+2. Connect GitHub if prompted. Add the repository, choosing **Integration** if
+   Marketplace asks for a type.
+3. Open **Airport-aware Flight Itinerary**, select **Install**, check the
+   release version and confirm.
+4. Restart Home Assistant when prompted. For an update of an already loaded
+   AaFI integration, restart Core to load the new code.
+5. For a first installation, complete setup under **Settings > Devices & services
+   > Add integration**. Existing users retain their AaFI entry.
+6. Reload the browser and add the included cards as described below.
 
-These steps follow HACS's [custom repository procedure](https://hacs.dev/docs/faq/custom_repositories/).
-There is no separate Dashboard repository or card download to install.
+See the official [Marketplace installation guide](https://www.home-assistant.io/integrations/marketplace/#custom-repositories).
+No separate Dashboard repository or card download is needed. Releases from
+0.3.8 onward contain the consolidated integration and cards.
 
-Select release **0.3.8** or later for the consolidated integration and cards.
-AaFI is installed through HACS's custom repository feature; inclusion in the
-default HACS catalogue is separate. See [release notes](CHANGELOG.md) for changes.
+AaFI's integration minimum remains **Home Assistant 2026.2.3**. Marketplace
+itself requires 2026.11 or later; earlier supported Core versions can use the
+manual installation below or their existing legacy HACS installation.
 
 ### Manual installation
 
@@ -186,9 +188,16 @@ existing map entities remain in your Home Assistant configuration.
 ## Update and recovery
 
 Back up HA configuration and itinerary storage before an upgrade. Update through
-HACS, or replace the complete integration directory for a manual installation,
+Marketplace, or replace the complete integration directory for a manual installation,
 then restart Core and reload the dashboard. The cards update with the integration;
 no separate card update is needed. Existing trip IDs and schedules are retained.
+
+For a managed update, open AaFI in **Settings > Marketplace**, refresh its
+**Update information**, then install the offered release under **Settings >
+Updates**. Refreshing information alone does not install code. Marketplace
+uses published GitHub releases; a newer commit on `main` does not make an
+unreleased version available. See the [published releases](https://github.com/tjuuljensen/ha-airport-itinerary/releases).
+
 
 If an update fails, disable AaFI's automatic controls, restore the previous
 complete integration and its matching resource URL, and restart. A downgrade to

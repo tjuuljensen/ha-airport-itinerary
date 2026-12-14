@@ -21,13 +21,18 @@ existing source/deployment arrangement; it does not change runtime identities.
 
 The complete integration directory is the installation artifact. The cards are
 plain JavaScript served directly from that directory; there is no separate npm
-publication, generated bundle, or Dashboard release. HACS metadata uses the
-**Integration** category. Release publication is manual and separate from CI.
+publication, generated bundle, or Dashboard release. Marketplace repository metadata uses the
+**Integration** type. The required metadata file retains its `hacs.json` name.
+Release publication is manual and separate from CI; pushing source does not
+publish an installable release. See [release checks](../../CONTRIBUTING.md#release-and-deployment-checks).
 
 For the owner's installation, `HomeAssistantConfig/utils/ha-component-deploy-manifest.json`
 already names `../ha-airport-itinerary` as the source repository for both artifacts.
-Its deployment launcher handles transport, backup and activation. Triggering that
-workflow is a runtime operation; editing or pushing AaFI alone is not deployment.
+Normal updates use Marketplace. The direct-copy launcher handles transport,
+backup and activation only for explicitly requested development/recovery
+overrides. It does not update Marketplace's version metadata. Triggering either
+installation path is a runtime operation; editing or pushing AaFI alone is not
+deployment.
 Credentials and host-specific configuration remain outside AaFI. Acceptance checks
 cover Core health, bundled HTTP bytes/resource identity and saved schedules.
 

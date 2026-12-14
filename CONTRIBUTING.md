@@ -19,7 +19,7 @@ and recovery boundaries.
 | `scripts/update_airport_timezones.py` | Maintainer updater for the bundled airport map |
 | `examples/` | Reusable YAML/Jinja adapters; installation-specific values remain outside AaFI |
 | `docs/` | Configuration, card and tracking guides, migration checklist and architecture |
-| `.github/workflows/validate.yml` | Frontend, backend, HACS and hassfest validation; no runtime deployment |
+| `.github/workflows/validate.yml` | Frontend, backend, Marketplace repository validation (HACS action) and hassfest; no runtime deployment |
 
 ## Text and compatibility
 
@@ -34,8 +34,10 @@ Storage changes require backward-compatible migration and focused regression
 coverage. The Home Assistant test baseline is pinned by
 `requirements_test.txt` to HA 2026.2.3 on Python 3.13. The frontend dependency in
 that file is the HA test fixture dependency, not the bundled card's npm package.
-The HACS minimum is HA 2026.2.3, matching the backend test baseline. Keep the
-declared minimum and test coverage aligned when adding newer Core APIs.
+The integration minimum in `hacs.json` is HA 2026.2.3, matching the backend test
+baseline. Marketplace ships with Core 2026.11 and later; this does not change
+the integration's minimum. Keep the declared minimum and test coverage aligned
+when adding newer Core APIs.
 
 ## Frontend validation
 
@@ -72,7 +74,10 @@ python3.13 -m venv .venv
 
 The suite includes timezone/DST resolution, matching and tracking ownership,
 fetching sessions, airport refresh, frontend resource registration and badge
-adapter templates. CI also runs HACS integration validation and hassfest.
+adapter templates. CI also runs repository validation with `hacs/action` and
+hassfest. Marketplace still uses `hacs.json` and the HACS validator; retain these
+technical names and the existing workflow job. See the official
+[Marketplace compatibility explanation](https://contributors.home-assistant.io/marketplace/how-it-works/#before-home-assistant-202611).
 
 ### Windows-hosted checkout
 
@@ -131,21 +136,50 @@ Retain the upstream MIT notice under `LICENSES/`.
 3. Confirm the installable integration directory contains the card, offline
    airport data, translations and branding, with no development dependencies or
    caches. CI must pass backend, frontend, HACS and hassfest jobs.
-4. Before publishing, verify the supported Core minimum and update `CHANGELOG.md`.
-   Tag and publish only the reviewed source when publication is requested. The
-   GitHub Release tag must match the integration version (with a `v` prefix).
-   HACS installs the integration directory from that tag; a separate card release
-   or ZIP asset is not needed. Verify the public release and tagged source after
-   publication. HACS metadata alone is not release evidence.
-5. Install/update the entire integration as one artifact. Restart Core and reload
-   the browser, verify the served card version, resource registration and preserved
-   schedules, and check the intended schedule-only/live behavior.
+4. Commit and push the reviewed files, then check CI on that exact commit.
+   When publication is requested, replace the changelog's `Unreleased` marker
+   with the release date and commit it before tagging. Use the manifest version
+   for the GitHub release tag, with a `v` prefix. Do not move an existing tag.
+5. Publish a GitHub **Release** at the reviewed commit. A pushed branch, a tag
+   alone, or a draft release is not a published update. For a normal update,
+   publish a stable release; pre-releases require the user's explicit opt-in.
+   Verify the published release and its tagged manifest. The bundled card has
+   its own version and needs no separate release or ZIP asset.
+6. In **Settings > Marketplace**, open AaFI and refresh **Update information**.
+   Confirm the offered version, back up configuration/state, and install through
+   **Settings > Updates**. Restart Core, reload the browser, and verify AaFI's
+   manifest, Marketplace installed version, card version, and preserved trips.
 
-There is no automated release/deployment job here. For the owner's installation,
-use HomeAssistantConfig's existing manifest-driven deployment and rollback
-workflow; its manifest sources both integration and compatibility-card artifacts
-from AaFI. Host access and private settings stay there. Public CI does not receive
-private HA credentials or save dashboards.
+The [Marketplace release guide](https://contributors.home-assistant.io/marketplace/guides/releases/)
+explains release selection. There is no automated publication or deployment job
+in this repository. A documentation commit does not require another version bump.
+
+### Diagnosing a version that has not changed
+
+Check these independently:
+
+| Value | Meaning |
+| --- | --- |
+| `manifest.json` version on `main` | Version declared by the pushed source |
+| Latest published GitHub release tag | Version Marketplace can offer for this release-based repository |
+| Marketplace `latest_version` | Version discovered by the repository's update entity |
+| Marketplace `installed_version` | Version installed through Marketplace |
+| Deployed manifest and `sensor.itineraries` card version | Files on disk and the loaded integration/card contract |
+
+For example, `main` declaring 0.3.17 while the latest published release is
+v0.3.16 is expected to leave Marketplace offering v0.3.16. Publish v0.3.17
+before refreshing again. After installing, an old loaded card requires a
+browser reload; an old loaded integration requires a Core restart. Check the
+GitHub connection and update-entity availability if a published release still
+cannot be discovered. Do not edit `.storage` to change displayed versions.
+
+For the owner's installation, normal updates use Marketplace. The
+HomeAssistantConfig manifest-driven helper is an explicitly requested
+development/recovery override, not the normal update procedure. It changes
+files without reconciling Marketplace's installed version. Its manifest still
+sources the integration and compatibility-card artifacts from AaFI. Private
+host settings, backups and dashboard activation remain in HomeAssistantConfig.
+Public CI does not receive private HA credentials or save dashboards.
 
 Keep a matched integration/card backup plus storage and resource snapshots.
 Disable new FR24 controls before a downgrade or return to legacy automation;
