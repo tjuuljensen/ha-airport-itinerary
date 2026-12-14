@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.18 - Unreleased
+## 0.3.18 - 2026-12-14
 
 Includes dashboard card version 1.6.17.
 
