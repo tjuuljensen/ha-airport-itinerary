@@ -106,6 +106,20 @@ def test_eta_in_past_never_confirms_arrival():
     assert t["arrival_at"] is None and t["reason"] == "arrival_overdue"
 
 
+def test_only_the_unrevised_schedule_can_finish_by_the_clock():
+    arrival = ts(LEG["arrival"]["utc_timestamp"])
+    assert effective_timing(LEG, {}, arrival - 1)["arrival_source"] == "scheduled"
+    timing = effective_timing(LEG, {}, arrival)
+    assert timing["reason"] == "schedule_elapsed"
+    assert timing["arrival_source"] == "unavailable"
+    assert timing["arrival_at"] is None
+    for history in ({"known_delay": True}, {"last_estimate": {"arrival_at": LEG["arrival"]["utc_timestamp"]}}):
+        assert effective_timing(LEG, {}, arrival, history)["reason"] == "stale"
+    overdue = {**FLIGHT, "time_estimated_arrival": arrival, "time_estimated_departure": None,
+               "position_updated_at": arrival, "details_updated_at": arrival, "on_ground": False}
+    assert effective_timing(LEG, overdue, arrival)["reason"] == "arrival_overdue"
+
+
 def test_actual_landing_gate_and_manual_completion_have_priority():
     leg = {**LEG, "evidence": {"touchdown": NOW - 600}}
     assert effective_timing(leg, FLIGHT, NOW)["arrival_source"] == "actual_landing"

@@ -114,7 +114,9 @@ def effective_timing(leg, flight, now, history=None, *, source_updated=None, fet
         result["reason"] = "stale" if not source_fresh or not details_fresh and not actual_dep else "delay_unavailable"
         return result
     if sa and sa <= now:
-        result["reason"] = "arrival_overdue"
+        # A booking can age out of the display without proving a landing.
+        # Expired provider predictions and known delays returned above.
+        result["reason"] = "schedule_elapsed"
         return result
     if sa:
         return select(sa, "scheduled", "scheduled", sa)

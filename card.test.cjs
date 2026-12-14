@@ -428,6 +428,39 @@ test("landing stays coloured and expanded until the final gate arrival timer", (
 });
 
 
+test("schedule-only finish survives the local deadline and the next sensor update", () => {
+  const { api } = loadCard();
+  const card = Object.create(api.AirportItinerarySchedule.prototype);
+  card._config = { auto_collapse_after_minutes: 1 };
+  card._legCollapseOverrides = new Map();
+  card._hass = { locale: { language: "en-GB" } };
+  const arrival = "2026-12-10T12:30:00Z";
+  const end = Date.parse(arrival);
+  const leg = { id: "leg", flight_number: "LH826",
+    departure: { utc_timestamp: "2026-12-10T11:00:00Z", timezone: "UTC" },
+    arrival: { utc_timestamp: arrival, timezone: "UTC" } };
+  const trip = { id: "trip", legs: [leg] };
+  for (const timing of [
+    { arrival_source: "scheduled", arrival_at: arrival, valid_until: arrival, reason: "scheduled" },
+    { arrival_source: "unavailable", arrival_at: null, reason: "schedule_elapsed" },
+  ]) {
+    leg.timing = { ...timing, known_delay: false, departure_source: "scheduled" };
+    assert.equal(card.getFinishedAt(trip, [], end), end + 300000);
+    assert.match(card.renderLeg(trip, leg, 0, [], end), /Scheduled arrival passed/);
+    const html = card.renderLeg(trip, leg, 0, [], end + 360000);
+    assert.match(html, /Finished \(scheduled\)/);
+    assert.match(html, /class="leg-body" hidden/);
+    assert.doesNotMatch(html, /Final arrival · at gate|Landed · awaiting gate|100% complete/);
+    const live = { itinerary_id: "trip", leg_id: "leg", is_live: true, on_ground: false, position_updated_at: arrival };
+    assert.equal(card.getFinishedAt(trip, [live], end), null);
+  }
+  for (const reason of ["arrival_overdue", "stale", "cancelled", "diverted"]) {
+    leg.timing = { arrival_source: "unavailable", reason, known_delay: false };
+    assert.equal(card.getFinishedAt(trip, [], end + 360000), null);
+    assert.doesNotMatch(card.renderLeg(trip, leg, 0, [], end + 360000), /Finished \(scheduled\)/);
+  }
+});
+
 test("shared calculated ETA replaces schedule, expires locally and never auto-finishes delayed flights", () => {
   const { api } = loadCard();
   const now = Date.parse('2026-12-10T12:21:00Z');

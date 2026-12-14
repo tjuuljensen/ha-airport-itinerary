@@ -508,6 +508,25 @@ test('only four flight elements are coloured and explicit colours work without F
   const remaining=await page.locator(plainSelector).evaluateAll(elements=>elements.map(el=>getComputedStyle(el).color));
   expect(remaining.every(color=>color==='rgb(255, 255, 255)' || color==='rgb(221, 221, 221)' || color==='rgb(198, 40, 40)')).toBeTruthy();
   expect(remaining.slice(0,8)).toEqual(plain.slice(0,8));
+
+  // The same colours and scheduled finish apply with the integration's timing data.
+  await page.evaluate(() => {
+    const leg = hass.states['sensor.flight_itineraries'].attributes.itineraries[0].legs[0];
+    const arrival = leg.arrival.utc_timestamp;
+    leg.timing = { arrival_source: 'scheduled', arrival_at: arrival, valid_until: arrival, known_delay: false };
+    schedule.hass = { ...hass };
+  });
+  await expect(badge).toHaveText('Finished (scheduled)');
+  await expect(page.getByRole('progressbar')).toHaveCount(0);
+  await page.evaluate(() => {
+    const leg = hass.states['sensor.flight_itineraries'].attributes.itineraries[0].legs[0];
+    leg.timing = { arrival_source: 'unavailable', reason: 'schedule_elapsed', known_delay: false };
+    schedule.hass = { ...hass };
+  });
+  await expect(badge).toHaveText('Finished (scheduled)');
+  await expect(badge).toHaveCSS('color','rgb(170, 187, 204)');
+  await expect(arrival).toHaveCSS('color','rgb(255, 255, 255)');
+  await expect(page.locator('.progress-label')).toContainText('actual arrival not confirmed');
 });
 
 test('arrival colour requires landing evidence and survives tracked-record cleanup', async ({ page }, testInfo) => {

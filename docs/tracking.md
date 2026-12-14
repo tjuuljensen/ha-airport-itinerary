@@ -182,6 +182,12 @@ calculation; the clock does not continuously move the prediction forward.
 null. `last_estimate` is secondary historical information with its observation
 time, never an active countdown.
 
+When a schedule expires without a known delay, departure evidence or estimate,
+`reason` becomes `schedule_elapsed`. The card may show **Finished (scheduled)**
+after the finish delay. The arrival time stays unavailable and the flight
+remains unconfirmed. A passed provider ETA uses `arrival_overdue` and does
+not trigger a scheduled finish.
+
 The sensor re-evaluates every 30 seconds without polling FR24. The card and
 badge also enforce `valid_until` while rendering. A passed ETA remains
 unconfirmed, does not complete a flight, and does not start arrival cleanup.

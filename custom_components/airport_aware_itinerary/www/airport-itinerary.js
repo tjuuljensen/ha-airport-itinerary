@@ -1,6 +1,6 @@
 const DOMAIN = "airport_aware_itinerary";
 const DEFAULT_ENTITY = "sensor.flight_itineraries";
-const CARD_VERSION = "1.6.16";
+const CARD_VERSION = "1.6.17";
 
 const esc = (value) =>
   String(value ?? "").replace(/[&<>"']/g, (char) =>
@@ -56,7 +56,8 @@ const presentationTiming = (leg, tracked, now) => {
     const arrival = stamp(timing.arrival_at);
     const waiting = timing.departure_source === "fr24" && stamp(timing.departure_at) <= now;
     return { ...timing, arrival_at: null, arrival_source: "unavailable",
-      reason: arrival != null && now >= arrival ? "arrival_overdue" : waiting ? "waiting_departure" : "stale",
+      reason: timing.arrival_source === "scheduled" ? "schedule_elapsed"
+        : arrival != null && now >= arrival ? "arrival_overdue" : waiting ? "waiting_departure" : "stale",
       last_estimate: timing.arrival_source === "scheduled" ? timing.last_estimate : {
         arrival_at: timing.arrival_at, arrival_source: timing.arrival_source,
         observed_at: timing.details_updated_at || timing.evaluated_at } };
@@ -64,7 +65,12 @@ const presentationTiming = (leg, tracked, now) => {
   return timing;
 };
 
+// This permits a scheduled display finish only, never evidence of landing.
+const canFinishBySchedule = (timing) => !timing.known_delay
+  && (timing.arrival_source === "scheduled" || timing.reason === "schedule_elapsed");
+
 const timingMessage = (timing) => ({
+  schedule_elapsed: "Scheduled arrival passed · actual arrival not confirmed",
   waiting_departure: "Still awaiting departure - revised arrival estimate unavailable",
   arrival_overdue: "Arrival estimate passed - awaiting update",
   stale: "Timing data stale - arrival estimate unavailable",
@@ -872,7 +878,7 @@ class AirportItinerarySchedule extends AirportItineraryBase {
       if (actualFinishedAt != null) return actualFinishedAt + delayMs;
       if (arrival.landed || arrival.arrived) return null;
       const timing = presentationTiming(leg, tracked, now);
-      if (timing.known_delay || leg.timing && timing.arrival_source !== "scheduled") return null;
+      if (!canFinishBySchedule(timing)) return null;
       const arrivalMs = stamp(leg.arrival?.utc_timestamp);
       if (arrivalMs == null) return null;
       const updatedAt = stamp(tracked?.position_updated_at);
@@ -1239,7 +1245,7 @@ class AirportItinerarySchedule extends AirportItineraryBase {
       && !hasArrived && !isLanded && !isAirborne && !leg.completed;
     const isCompleted = Boolean(leg.completed || hasArrived);
     const actualFinishedAt = arrival.finalAt;
-    const scheduledFinishedAt = !timing.known_delay && (!leg.timing || timing.arrival_source === "scheduled")
+    const scheduledFinishedAt = canFinishBySchedule(timing)
       && actualFinishedAt == null && arrMs != null && !isAirborne && !isOnGround && !isLanded && !hasArrived
       ? arrMs
       : null;

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.18 - Unreleased
+
+Includes dashboard card version 1.6.17.
+
+- Restore **Finished (scheduled)** and optional auto-collapse for schedule-only
+  flights after the configured delay. This display change leaves arrival
+  unconfirmed. Known delays and expired estimates still require an update.
+
 ## 0.3.17 - 2026-12-10
 
 Includes dashboard card version 1.6.16.
