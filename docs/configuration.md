@@ -174,6 +174,11 @@ time does not exist: neither choice can repair it. Correct the entered schedule.
 
 ## Refresh the offline airport map
 
+At startup, AaFI validates the saved airport map first. If it is missing or
+invalid, AaFI loads the bundled map offline. A restore validates the bundled
+map before removing the cache. If that validation fails, the current map and
+cache stay in place.
+
 Use **Refresh airport data** in the integration's configuration entities, or call
 `airport_aware_itinerary.refresh_airport_data` with a response variable. This is
 an explicit online operation; normal operation and startup remain offline.
@@ -187,6 +192,25 @@ counts, and `airport_data_refresh` status, last success, and last error. Use
 the cache. Neither action changes saved flight timestamps or airport timezones;
 new flights use the active map. Updated city names and coordinates enrich the
 dashboard immediately.
+
+## Startup timings
+
+To measure setup, add the following entry to the existing `logger.logs` mapping
+in Home Assistant, then restart Core. If no logger is configured, use the
+whole block.
+
+```yaml
+logger:
+  logs:
+    custom_components.airport_aware_itinerary: debug
+```
+
+Look for `Setup complete` in the Home Assistant logs. It reports elapsed seconds
+for entry setup and whether the airport map came from the cache or the bundle.
+Frontend registration, itinerary storage and airport loading run concurrently,
+so their times overlap. Tracker sync and platform setup follow in order.
+Timings include time waiting for other work. They contain no trip details.
+Restore the previous log level when finished.
 
 ## Action field reference
 

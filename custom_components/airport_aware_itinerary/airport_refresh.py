@@ -13,7 +13,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.storage import Store
 
 from .airport_data import set_active_data
-from .airport_validation import build_maps
+from .airport_validation import build_maps, build_maps_from_rows
 from .const import AIRPORTS_FILE, DOMAIN, EVENT_LIFECYCLE
 
 MAX_BYTES = 20 * 1024 * 1024
@@ -28,15 +28,27 @@ def validate_payload(payload):
     coordinates = payload.get("airport_coordinates", {})
     if not all(isinstance(value, dict) for value in (zones, cities, coordinates)):
         raise ValueError("Airport cache maps are malformed.")
-    rows = {code: {"iata": code, "tz": zone, "city": cities.get(code),
-                   "lat": coordinates.get(code, {}).get("latitude"), "lon": coordinates.get(code, {}).get("longitude")}
-            for code, zone in zones.items()}
-    rebuilt = build_maps(json.dumps(rows).encode())
+    rows = (
+        {
+            "iata": code,
+            "tz": zone,
+            "city": cities.get(code),
+            "lat": coordinates.get(code, {}).get("latitude"),
+            "lon": coordinates.get(code, {}).get("longitude"),
+        }
+        for code, zone in zones.items()
+    )
+    rebuilt = build_maps_from_rows(rows)
     if rebuilt != (zones, cities, coordinates):
         raise ValueError("Airport cache maps are not canonical or contain orphan records.")
     if not re.fullmatch(r"[0-9a-f]{40}", str(payload["metadata"].get("source_commit", ""))):
         raise ValueError("Airport cache revision is invalid.")
     return payload
+
+
+def _load_bundled():
+    """Read and validate the offline fallback in the executor."""
+    return validate_payload(json.loads(AIRPORTS_FILE.read_bytes()))
 
 
 class AirportDataRefresh:
@@ -45,19 +57,23 @@ class AirportDataRefresh:
         self.store = Store(hass, 1, f"{DOMAIN}.airports")
         self.lock = asyncio.Lock()
         self.status = {"status": "bundled", "last_success": None, "last_error": None}
-        self.bundled = None
 
     async def async_load(self):
-        self.bundled = await self.hass.async_add_executor_job(lambda: validate_payload(json.loads(AIRPORTS_FILE.read_text(encoding="utf-8"))))
-        set_active_data(self.bundled)
+        """Activate one validated map without downloading or rewriting stored data."""
+        error = None
         try:
             saved = await self.store.async_load()
             if saved:
                 payload = await self.hass.async_add_executor_job(validate_payload, saved["payload"])
+                self.status.update(status="cached", last_success=saved.get("last_success"), last_error=None)
                 set_active_data(payload)
-                self.status.update(status="cached", last_success=saved.get("last_success"))
+                return
         except (ValueError, KeyError, TypeError, AttributeError, OSError):
-            self.status.update(status="bundled", last_error="Invalid airport cache; using bundled data.")
+            error = "Invalid airport cache; using bundled data."
+
+        payload = await self.hass.async_add_executor_job(_load_bundled)
+        set_active_data(payload)
+        self.status.update(status="bundled", last_success=None, last_error=error)
 
     def _publish(self):
         self.hass.bus.async_fire(EVENT_LIFECYCLE)
@@ -106,10 +122,12 @@ class AirportDataRefresh:
             return {"success": False, "error": "An airport-data operation is already running."}
         async with self.lock:
             try:
+                # Keep the working cache if the installed fallback cannot be used.
+                bundled = await self.hass.async_add_executor_job(_load_bundled)
                 await self.store.async_remove()
-            except OSError as err:
+            except (ValueError, KeyError, TypeError, AttributeError, OSError) as err:
                 return {"success": False, "error": str(err)}
-            set_active_data(self.bundled)
+            set_active_data(bundled)
             self.status.update(status="bundled", last_error=None)
             self._publish()
             return {"success": True}

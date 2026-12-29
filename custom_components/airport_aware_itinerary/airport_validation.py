@@ -4,6 +4,7 @@ import json
 import math
 import re
 from collections import defaultdict
+from collections.abc import Iterable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 IATA_RE = re.compile(r"^[A-Z0-9]{3}$")
@@ -15,10 +16,17 @@ def build_maps(source: bytes) -> tuple[dict[str, str], dict[str, str], dict[str,
     if not isinstance(records, dict):
         raise ValueError("Source JSON root must be an object.")
 
+    return build_maps_from_rows(records.values())
+
+
+def build_maps_from_rows(
+    rows: Iterable[dict],
+) -> tuple[dict[str, str], dict[str, str], dict[str, dict[str, float]]]:
+    """Apply identical validation to downloaded and already decoded airport rows."""
     candidates: dict[str, set[str]] = defaultdict(set)
     city_candidates: dict[str, set[str]] = defaultdict(set)
     coordinate_candidates: dict[str, set[tuple[float, float]]] = defaultdict(set)
-    for record in records.values():
+    for record in rows:
         if not isinstance(record, dict):
             raise ValueError("Airport record must be an object.")
         raw_code = record.get("iata")
@@ -55,13 +63,14 @@ def build_maps(source: bytes) -> tuple[dict[str, str], dict[str, str], dict[str,
         raise ValueError(f"Conflicting timezone mappings for {len(conflicts)} IATA codes: {sample}")
 
     result = {code: next(iter(zones)) for code, zones in sorted(candidates.items())}
-    invalid_zones = []
-    for code, zone_name in result.items():
+    invalid_names = set()
+    for zone_name in set(result.values()):
         try:
             ZoneInfo(zone_name)
         except (ZoneInfoNotFoundError, ValueError):
-            invalid_zones.append(f"{code}={zone_name}")
-    if invalid_zones:
+            invalid_names.add(zone_name)
+    if invalid_names:
+        invalid_zones = [f"{code}={zone}" for code, zone in result.items() if zone in invalid_names]
         raise ValueError("Invalid IANA zones in source: " + ", ".join(invalid_zones[:10]))
     if not result:
         raise ValueError("Source contained no usable IATA airport codes.")

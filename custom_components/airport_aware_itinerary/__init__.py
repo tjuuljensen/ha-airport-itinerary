@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Awaitable
 from datetime import datetime
+from time import perf_counter
 from typing import Any
 
 import voluptuous as vol
@@ -51,23 +54,43 @@ async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     return True
 
 
+async def _timed_setup_step[T](name: str, operation: Awaitable[T]) -> T:
+    """Log elapsed time only, including any wait for executor capacity."""
+    started = perf_counter()
+    try:
+        return await operation
+    finally:
+        _LOGGER.debug("Setup %s: %.3f s", name, perf_counter() - started)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Load stored itinerary data and register actions/entities."""
-    await async_setup_frontend(hass)
+    started = perf_counter()
     store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
-    saved = await store.async_load()
     airports = AirportDataRefresh(hass)
-    await airports.async_load()
-    manager = ItineraryManager(hass, store, saved)
+    # No services, tracker or entities may see a partially loaded configuration.
+    async with asyncio.TaskGroup() as group:
+        group.create_task(_timed_setup_step("frontend", async_setup_frontend(hass)))
+        saved = group.create_task(_timed_setup_step("itinerary storage", store.async_load()))
+        group.create_task(_timed_setup_step("airport data", airports.async_load()))
+
+    manager = ItineraryManager(hass, store, saved.result())
     tracker = FR24ItineraryTracker(hass, manager, {**entry.data, **entry.options})
     hass.data[DOMAIN][entry.entry_id] = {_MANAGER: manager, "tracker": tracker, "airports": airports}
     _register_services(hass, manager, airports)
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     tracker.start()
     entry.async_on_unload(tracker.stop)
-    await tracker.async_sync()
-    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await _timed_setup_step("tracker sync", tracker.async_sync())
+    await _timed_setup_step(
+        "platforms", hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    )
     hass.bus.async_fire(EVENT_LIFECYCLE)
+    _LOGGER.debug(
+        "Setup complete: %.3f s (airport data: %s)",
+        perf_counter() - started,
+        airports.status["status"],
+    )
     return True
 
 

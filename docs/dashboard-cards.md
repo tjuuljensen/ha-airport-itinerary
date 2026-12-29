@@ -28,7 +28,7 @@ or uses the flight number if no destination was entered.
 
 ## Install with AaFI
 
-AaFI 0.3.18 bundles card version 1.6.17. Follow the
+AaFI 0.3.19 bundles card version 1.6.17. Follow the
 [Marketplace or manual installation steps](../README.md#install-with-home-assistant-marketplace), restart HA
 and add the AaFI integration, then reload the browser. Both cards are installed
 and registered automatically with UI-managed Lovelace resources; no separate

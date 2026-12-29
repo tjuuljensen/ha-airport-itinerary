@@ -1,8 +1,14 @@
 """Home Assistant action tests for time resolution and itinerary storage."""
 
+import asyncio
+import logging
+from unittest.mock import AsyncMock, Mock
+
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components import airport_aware_itinerary as integration
+from custom_components.airport_aware_itinerary.airport_data import set_active_data
 from custom_components.airport_aware_itinerary.const import DOMAIN
 
 
@@ -12,6 +18,23 @@ async def _setup(hass):
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     return entry
+
+
+async def test_setup_overlaps_independent_loads_before_registering_services(hass, monkeypatch):
+    # All three operations must start before any may finish.
+    ready = asyncio.Barrier(3)
+
+    async def load(*args):
+        assert not hass.services.has_service(DOMAIN, "create_itinerary")
+        await asyncio.wait_for(ready.wait(), timeout=3)
+
+    store = AsyncMock()
+    store.async_load.side_effect = load
+    monkeypatch.setattr(integration, "Store", Mock(return_value=store))
+    monkeypatch.setattr(integration, "async_setup_frontend", load)
+    monkeypatch.setattr(integration.AirportDataRefresh, "async_load", load)
+    await _setup(hass)
+    assert hass.services.has_service(DOMAIN, "create_itinerary")
 
 
 async def test_connection_switch_preserves_options_and_schedules(hass):
@@ -78,7 +101,7 @@ async def test_unknown_airport_returns_visible_error(hass):
     assert "No timezone data" in result["error"]
 
 
-async def test_create_and_add_actions_persist_native_itinerary(hass):
+async def test_create_and_add_actions_persist_native_itinerary(hass, caplog, request):
     entry = await _setup(hass)
     created = await hass.services.async_call(
         DOMAIN,
@@ -114,9 +137,31 @@ async def test_create_and_add_actions_persist_native_itinerary(hass):
     assert entity is not None
     assert entity.attributes["itineraries"][0]["legs"][0]["flight_number"] == "UA760"
 
+    # A changed airport map must never recalculate a saved schedule on reload.
+    request.addfinalizer(lambda: set_active_data(None))
+    airports = hass.data[DOMAIN][entry.entry_id]["airports"]
+    await airports.store.async_save({"payload": {
+        "airports": {"DEN": "America/New_York", "MUC": "Europe/London"},
+        "metadata": {"source_commit": "b" * 40},
+    }})
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger=f"custom_components.{DOMAIN}"):
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    restored = hass.states.get(entity_id).attributes["itineraries"][0]
+    assert restored["id"] == itinerary_id
+    leg = restored["legs"][0]
+    for key in ("id", "departure", "destination_timezone", "flight_number", "label"):
+        assert leg[key] == added["leg"][key]
+    messages = [r.getMessage() for r in caplog.records if r.name == f"custom_components.{DOMAIN}"]
+    for phase in ("frontend", "itinerary storage", "airport data", "tracker sync", "platforms", "complete"):
+        assert any(message.startswith(f"Setup {phase}: ") for message in messages)
+    assert any("airport data: cached" in message for message in messages)
+    assert not any("Autumn trip" in message or "UA760" in message for message in messages)
+
 
 async def test_arrival_fold_is_independent_and_saved_times_survive_map_changes(hass):
-    from custom_components.airport_aware_itinerary.airport_data import get_airport_timezones, set_active_data, data_payload
+    from custom_components.airport_aware_itinerary.airport_data import get_airport_timezones, data_payload
     from copy import deepcopy
     await _setup(hass)
     created = await hass.services.async_call(DOMAIN, "create_itinerary", {"name": "DST arrival"}, blocking=True, return_response=True)

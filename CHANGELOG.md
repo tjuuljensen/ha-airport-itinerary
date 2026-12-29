@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.19 - 2026-12-29
+
+Includes dashboard card version 1.6.17.
+
+- Load saved itineraries, airport data and dashboard resources concurrently.
+  Existing trips, flight IDs and booked times need no migration.
+- Validate the saved airport map first. Use the bundled map when the cache is
+  missing or invalid, and verify the bundle before discarding a working cache
+  on restore. Check each distinct time zone once per map.
+- Record [startup timings](docs/configuration.md#startup-timings) at debug level.
+
 ## 0.3.18 - 2026-12-14
 
 Includes dashboard card version 1.6.17.
